@@ -7,4 +7,5 @@ edition = "2021"
 anyhow = "1.0.86"
 clap = { version = "4.5.11", features = ["derive"] }
 markdown = "0.3.0"
+regex = "1.10.5"
 walkdir = "2.5.0"

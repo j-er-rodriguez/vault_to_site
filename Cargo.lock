@@ -245,6 +245,7 @@ dependencies = [
  "anyhow",
  "clap",
  "markdown",
+ "regex",
  "walkdir",
 ]
 

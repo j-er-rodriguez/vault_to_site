@@ -2,13 +2,14 @@ use walkdir::WalkDir;
 use std::path::PathBuf;
 use std::io::Write;
 use std::collections::HashMap;
+use regex::Regex;
 use clap::Parser;
 use anyhow::{Result, Context};
 use std::fs::{read_to_string, File, create_dir_all, copy};
 use markdown::to_html;
 
 
-fn get_notes(vault: &PathBuf, dest: &PathBuf) -> Result<HashMap<String, (PathBuf, PathBuf)>> {
+fn get_note_map(vault: &PathBuf, dest: &PathBuf) -> Result<HashMap<String, PathBuf>> {
     let mut retval = HashMap::new();
     for entry in WalkDir::new(&vault).min_depth(1) {
         let entry = entry.context("could not read entry")?;
@@ -17,10 +18,11 @@ fn get_notes(vault: &PathBuf, dest: &PathBuf) -> Result<HashMap<String, (PathBuf
             if let Some(note_name) = path.file_stem().and_then(|s| s.to_str()) {
                 if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
                     let rel_path = path.strip_prefix(&vault)
-                                      .context("note not in the expected directory")?
-                                      .with_extension("html");
-                    let dest_path = dest.join(rel_path);
-                    retval.insert(note_name.to_string(), (path.into(), dest_path.into()));
+                        .context("note not in the expected directory")?
+                        .with_extension("html");
+                    let root = PathBuf::from("/");
+                    let rel_path = root.join(rel_path);
+                    retval.insert(note_name.to_string(), rel_path.into());
                 }
             }
         }
@@ -28,33 +30,63 @@ fn get_notes(vault: &PathBuf, dest: &PathBuf) -> Result<HashMap<String, (PathBuf
     Ok(retval)
 }
 
-fn copy_stylesheet(stylesheet: &PathBuf, dest: &PathBuf) -> Result<()> {
-    let style_content = read_to_string(stylesheet).context("could not find stylesheet")?;
-    let dest_file = dest.join("style.css");
-    if let Some(parent) = dest_file.parent() {
-        create_dir_all(parent).context("could not create destination dir")?
-    }
-    let mut file = File::create(&dest_file).context("could not create destination file")?;
-    file.write_all(style_content.as_bytes()).context("could not write to destination file")?;
-    Ok(())
-}
 
-fn convert_notes(notes: &HashMap<String, (PathBuf, PathBuf)>) -> Result<()> {
-    for (_name, (origin, destination)) in notes {
-        let md_content = read_to_string(origin).context("could not open note file")?;
-        let html_content = to_html(&md_content);
-        if let Some(parent) = destination.parent() {
-            create_dir_all(parent).context("could not create destination dir")?
+fn convert_links(md_content: String, note_map: &HashMap<String, PathBuf>) -> String {
+    // replace note links using [[note_name]] syntax with [note_name](note_name)
+    let link_re = Regex::new(r"\[\[([^\]]+)\]\]").unwrap();
+    let md_content = link_re.replace_all(&md_content, |caps: &regex::Captures| {
+        let note_title = &caps[1];
+        if let Some(dest) = note_map.get(note_title) {
+            format!("[{}]({})", note_title, dest.display())
+        } else {
+            format!("[[{}]]", note_title)
         }
-        let mut dest_file = File::create(destination).context("could not create destination file")?;
-        dest_file.write_all(html_content.as_bytes()).context("could not write to destination file")?;
+    });
+
+    // replace links using [label text](note_name) with path for note
+    let link_re = Regex::new(r"\[([^\]]+)\]\(([^)]+)\)").unwrap();
+    let new_content = link_re.replace_all(&md_content, |caps: &regex::Captures| {
+        let note_title = &caps[2];
+        if let Some(dest) = note_map.get(note_title) {
+            format!("[{}]({})", &caps[1], dest.display())
+        } else {
+            format!("[{}]({})", &caps[1], &caps[2])
+        }
+    });
+
+    new_content.to_string()
+}
+
+
+
+fn convert_vault(vault: &PathBuf, dest: &PathBuf) -> Result<()> {
+    let note_map = get_note_map(vault, dest)?;
+
+    for entry in WalkDir::new(&vault).min_depth(1) {
+        let entry = entry.context("could not read entry")?;
+        if entry.file_type().is_file() {
+            let path = entry.into_path();
+            let write_path = dest.join(path.strip_prefix(vault).context("note not in vault")?);
+            if let Some(parent) = write_path.parent() {
+                create_dir_all(parent).context("could not create parent dir")?;
+            }
+
+            if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
+                let md_content = read_to_string(path).context("could not read note file")?;
+                let md_content = convert_links(md_content, &note_map);
+                let html_content = to_html(&md_content);
+                // let html_content = convert_images(&html_content);
+                let mut write_file = File::create(write_path.with_extension("html")).context("could not create destination file")?;
+                write_file.write_all(html_content.as_bytes()).context("could not write to destination file")?;
+            } else {
+                copy(path, write_path).context("Could not copy file")?;
+            }
+        }
     }
+
     Ok(())
 }
 
-// fn copy_attachments(vault: &PathBuf, dest: &PathBuf) -> Result<()> {
-//     Ok(())
-// }
 
 /// A program to convert an Obsidian vault into a static html site.
 #[derive(Parser, Debug)]
@@ -67,10 +99,6 @@ struct Args {
     /// Destination directory for rendered site
     #[arg(short, long)]
     dest: String,
-
-    /// Path to a CSS stylesheet for the site
-    #[arg(short, long)]
-    stylesheet: String,
 }
 
 
@@ -78,12 +106,8 @@ fn main() -> Result<()> {
     let args = Args::parse();
     let vault = PathBuf::from(args.vault);
     let dest = PathBuf::from(args.dest);
-    let stylesheet = PathBuf::from(args.stylesheet);
 
-    let notes = get_notes(&vault, &dest)?;
-    copy_stylesheet(&stylesheet, &dest)?;
-    convert_notes(&notes)?;
-    // copy_attachments(&vault, &dest)?;
+    convert_vault(&vault, &dest)?;
 
     Ok(())
 }
