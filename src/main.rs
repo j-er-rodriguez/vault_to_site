@@ -6,8 +6,7 @@ use regex::Regex;
 use clap::Parser;
 use anyhow::{Result, Context};
 use std::fs::{read_to_string, File, create_dir_all, copy};
-use std::panic;
-use markdown::to_html;
+use markdown::{self, Options, CompileOptions};
 
 fn get_note_map(vault: &PathBuf) -> Result<HashMap<String, PathBuf>> {
     let mut retval = HashMap::new();
@@ -31,9 +30,16 @@ fn get_note_map(vault: &PathBuf) -> Result<HashMap<String, PathBuf>> {
 }
 
 fn convert_links(md_content: &str, note_map: &HashMap<String, PathBuf>) -> String {
+    // Replace images in format ![[image_name]] with img tags
+    let image_re = Regex::new(r"!\[\[([^\]]+)\]\]").unwrap();
+    let md_content = image_re.replace_all(md_content, |caps: &regex::Captures| {
+        println!("replacing image!");
+        format!("<img src=\"attachments/{}\">", &caps[1])
+    });
+
     // replace note links using [[note_name]] syntax with [note_name](note_name)
     let link_re = Regex::new(r"\[\[([^\]]+)\]\]").unwrap();
-    let md_content = link_re.replace_all(md_content, |caps: &regex::Captures| {
+    let md_content = link_re.replace_all(&md_content, |caps: &regex::Captures| {
         let note_title = &caps[1];
         if let Some(dest) = note_map.get(note_title) {
             format!("[{}]({})", note_title, dest.display())
@@ -56,7 +62,6 @@ fn convert_links(md_content: &str, note_map: &HashMap<String, PathBuf>) -> Strin
     new_content.to_string()
 }
 
-
 fn convert_vault(vault: &PathBuf, dest: &PathBuf) -> Result<()> {
     let note_map = get_note_map(vault)?;
 
@@ -75,14 +80,14 @@ fn convert_vault(vault: &PathBuf, dest: &PathBuf) -> Result<()> {
         if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
             let md_content = read_to_string(&path).context("could not read note file")?;
             let md_content = convert_links(&md_content, &note_map);
-            let html_content = match panic::catch_unwind(|| to_html(&md_content)) {
-                Ok(html) => html,
-                Err(_) => {
-                    eprintln!("Invalid Markdown in file {:?}", &path);
-                    continue;
+            let html_content = markdown::to_html_with_options(&md_content, &Options {
+                compile: CompileOptions {
+                    allow_dangerous_html: true, 
+                    allow_dangerous_protocol: true,
+                    ..CompileOptions::default()
                 },
-            };
-            // let html_content = convert_images(&html_content);
+                ..Options::default()
+            }).expect("Invalid Markdown: must use valid markdown");
             let mut write_file = File::create(write_path.with_extension("html")).context("could not create destination file")?;
             write_file.write_all(html_content.as_bytes()).context("could not write to destination file")?;
         } else {
