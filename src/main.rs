@@ -6,10 +6,10 @@ use regex::Regex;
 use clap::Parser;
 use anyhow::{Result, Context};
 use std::fs::{read_to_string, File, create_dir_all, copy};
+use std::panic;
 use markdown::to_html;
 
-
-fn get_note_map(vault: &PathBuf, dest: &PathBuf) -> Result<HashMap<String, PathBuf>> {
+fn get_note_map(vault: &PathBuf) -> Result<HashMap<String, PathBuf>> {
     let mut retval = HashMap::new();
     for entry in WalkDir::new(&vault).min_depth(1) {
         let entry = entry.context("could not read entry")?;
@@ -30,11 +30,10 @@ fn get_note_map(vault: &PathBuf, dest: &PathBuf) -> Result<HashMap<String, PathB
     Ok(retval)
 }
 
-
-fn convert_links(md_content: String, note_map: &HashMap<String, PathBuf>) -> String {
+fn convert_links(md_content: &str, note_map: &HashMap<String, PathBuf>) -> String {
     // replace note links using [[note_name]] syntax with [note_name](note_name)
     let link_re = Regex::new(r"\[\[([^\]]+)\]\]").unwrap();
-    let md_content = link_re.replace_all(&md_content, |caps: &regex::Captures| {
+    let md_content = link_re.replace_all(md_content, |caps: &regex::Captures| {
         let note_title = &caps[1];
         if let Some(dest) = note_map.get(note_title) {
             format!("[{}]({})", note_title, dest.display())
@@ -58,35 +57,41 @@ fn convert_links(md_content: String, note_map: &HashMap<String, PathBuf>) -> Str
 }
 
 
-
 fn convert_vault(vault: &PathBuf, dest: &PathBuf) -> Result<()> {
-    let note_map = get_note_map(vault, dest)?;
+    let note_map = get_note_map(vault)?;
 
     for entry in WalkDir::new(&vault).min_depth(1) {
         let entry = entry.context("could not read entry")?;
-        if entry.file_type().is_file() {
-            let path = entry.into_path();
-            let write_path = dest.join(path.strip_prefix(vault).context("note not in vault")?);
-            if let Some(parent) = write_path.parent() {
-                create_dir_all(parent).context("could not create parent dir")?;
-            }
+        if !entry.file_type().is_file() {
+            continue;
+        }
 
-            if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
-                let md_content = read_to_string(path).context("could not read note file")?;
-                let md_content = convert_links(md_content, &note_map);
-                let html_content = to_html(&md_content);
-                // let html_content = convert_images(&html_content);
-                let mut write_file = File::create(write_path.with_extension("html")).context("could not create destination file")?;
-                write_file.write_all(html_content.as_bytes()).context("could not write to destination file")?;
-            } else {
-                copy(path, write_path).context("Could not copy file")?;
-            }
+        let path = entry.into_path();
+        let write_path = dest.join(path.strip_prefix(vault).context("note not in vault")?);
+        if let Some(parent) = write_path.parent() {
+            create_dir_all(parent).context("could not create parent dir")?;
+        }
+
+        if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
+            let md_content = read_to_string(&path).context("could not read note file")?;
+            let md_content = convert_links(&md_content, &note_map);
+            let html_content = match panic::catch_unwind(|| to_html(&md_content)) {
+                Ok(html) => html,
+                Err(_) => {
+                    eprintln!("Invalid Markdown in file {:?}", &path);
+                    continue;
+                },
+            };
+            // let html_content = convert_images(&html_content);
+            let mut write_file = File::create(write_path.with_extension("html")).context("could not create destination file")?;
+            write_file.write_all(html_content.as_bytes()).context("could not write to destination file")?;
+        } else {
+            copy(path, write_path).context("Could not copy file")?;
         }
     }
 
     Ok(())
 }
-
 
 /// A program to convert an Obsidian vault into a static html site.
 #[derive(Parser, Debug)]
