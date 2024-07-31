@@ -8,6 +8,11 @@ use anyhow::{Result, Context};
 use std::fs::{read_to_string, File, create_dir_all, copy};
 use markdown::{self, Options, CompileOptions};
 
+fn sanitize_name(filename: &str) -> String {
+    filename.replace(" ", "_")
+        .replace(|c: char| !c.is_alphanumeric() && c != '_', "")
+}
+
 fn get_note_map(vault: &PathBuf) -> Result<HashMap<String, PathBuf>> {
     let mut retval = HashMap::new();
     for entry in WalkDir::new(&vault).min_depth(1) {
@@ -17,11 +22,13 @@ fn get_note_map(vault: &PathBuf) -> Result<HashMap<String, PathBuf>> {
             if let Some(note_name) = path.file_stem().and_then(|s| s.to_str()) {
                 if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
                     let rel_path = path.strip_prefix(&vault)
-                        .context("note not in the expected directory")?
-                        .with_extension("html");
+                        .context("note not in the expected directory")?;
+                    let parent = rel_path.parent().expect("min_depth = 1");
+                    let filename = sanitize_name(note_name);
+                    let new_path = parent.join(filename).with_extension("html");
                     let root = PathBuf::from("/");
-                    let rel_path = root.join(rel_path);
-                    retval.insert(note_name.to_string(), rel_path.into());
+                    let new_path = root.join(new_path);
+                    retval.insert(note_name.to_string(), new_path.into());
                 }
             }
         }
@@ -33,7 +40,6 @@ fn convert_links(md_content: &str, note_map: &HashMap<String, PathBuf>) -> Strin
     // Replace images in format ![[image_name]] with img tags
     let image_re = Regex::new(r"!\[\[([^\]]+)\]\]").unwrap();
     let md_content = image_re.replace_all(md_content, |caps: &regex::Captures| {
-        println!("replacing image!");
         format!("<img src=\"attachments/{}\">", &caps[1])
     });
 
@@ -73,9 +79,11 @@ fn convert_vault(vault: &PathBuf, dest: &PathBuf) -> Result<()> {
 
         let path = entry.into_path();
         let write_path = dest.join(path.strip_prefix(vault).context("note not in vault")?);
-        if let Some(parent) = write_path.parent() {
-            create_dir_all(parent).context("could not create parent dir")?;
-        }
+        let parent = write_path.parent().expect("min_depth = 1");
+        let note_name = path.file_stem().and_then(|s| s.to_str()).context("No filename")?;
+        let filename = sanitize_name(note_name);
+        let new_path = parent.join(filename).with_extension("html");
+        create_dir_all(parent).context("Could not create parent dir")?;
 
         if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
             let md_content = read_to_string(&path).context("could not read note file")?;
@@ -83,13 +91,14 @@ fn convert_vault(vault: &PathBuf, dest: &PathBuf) -> Result<()> {
             let html_content = markdown::to_html_with_options(&md_content, &Options {
                 compile: CompileOptions {
                     allow_dangerous_html: true, 
-                    allow_dangerous_protocol: true,
                     ..CompileOptions::default()
                 },
                 ..Options::default()
             }).expect("Invalid Markdown: must use valid markdown");
-            let mut write_file = File::create(write_path.with_extension("html")).context("could not create destination file")?;
-            write_file.write_all(html_content.as_bytes()).context("could not write to destination file")?;
+            let mut write_file = File::create(new_path)
+                .context("could not create destination file")?;
+            write_file.write_all(html_content.as_bytes())
+                .context("could not write to destination file")?;
         } else {
             copy(path, write_path).context("Could not copy file")?;
         }
