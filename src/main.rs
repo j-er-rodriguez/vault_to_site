@@ -87,7 +87,9 @@ fn as_html(path: PathBuf, note_map: &HashMap<String, PathBuf>, reg: &Handlebars)
     Ok(content)
 }
 
-fn convert_vault(vault: &PathBuf, dest: &PathBuf, note_map: &HashMap<String, PathBuf>, reg: &Handlebars) -> Result<()> {
+fn convert_vault(vault: &PathBuf, dest: &PathBuf, reg: &Handlebars) -> Result<()> {
+    let note_map = get_note_map(vault)?;
+
     for entry in WalkDir::new(&vault).min_depth(1) {
         let entry = entry.context("could not read entry")?;
         if !entry.file_type().is_file() {
@@ -122,28 +124,25 @@ fn convert_vault(vault: &PathBuf, dest: &PathBuf, note_map: &HashMap<String, Pat
 struct Args {
     /// Obsidian vault (directory) to convert
     #[arg(short, long)]
-    vault: String,
+    vault: PathBuf,
 
     /// Destination directory for rendered site
     #[arg(short, long)]
-    dest: String,
+    output: PathBuf,
 
+    /// Handlebars template to render with
     #[arg(short, long)]
-    template: String,
+    template: PathBuf,
 }
 
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    let vault = PathBuf::from(args.vault);
-    let dest = PathBuf::from(args.dest);
 
     let mut handlebars = Handlebars::new();
-    handlebars.register_template_file("Default", args.template)
-        .context("Could not read template")?;
+    handlebars.register_template_file("Default", args.template)?;
 
-    let note_map = get_note_map(&vault)?;
-    convert_vault(&vault, &dest, &note_map, &handlebars)?;
+    convert_vault(&args.vault, &args.output, &handlebars)?;
 
     Ok(())
 }
