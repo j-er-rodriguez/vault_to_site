@@ -1,9 +1,10 @@
 use anyhow::{Context, Result};
 use clap::Parser;
-use handlebars::Handlebars;
+use handlebars::{DirectorySourceOptions, Handlebars};
 use markdown::{self, CompileOptions, Options};
 use regex::Regex;
 use serde_json::json;
+use serde_yaml::Value;
 use std::{
     collections::HashMap,
     ffi::OsStr,
@@ -75,12 +76,23 @@ fn convert_links(md_content: &str, note_map: &HashMap<String, PathBuf>) -> Strin
     new_content.to_string()
 }
 
-fn as_html(path: &Path, note_map: &HashMap<String, PathBuf>, reg: &Handlebars) -> Result<String> {
+fn note_to_html(path: &Path, note_map: &HashMap<String, PathBuf>, reg: &Handlebars) -> Result<String> {
     let title = path
         .file_stem()
         .and_then(|s| s.to_str())
         .context("Could not get note name")?;
-    let md_content = read_to_string(&path).context("could not read note file")?;
+
+    // Get frontmatter and content
+    let content = read_to_string(path).context("could not read note file")?;
+    let re = Regex::new(r"(?s)^---\n(.*?)\n---\n(.*)").unwrap();
+    let (frontmatter, md_content) = if let Some(caps) = re.captures(&content) {
+        let frontmatter: HashMap<String, Value> = serde_yaml::from_str(&caps[1])
+            .context("unable to parse frontmatter")?;
+        (frontmatter, caps[2].to_string())
+    } else {
+        (HashMap::new(), content)
+    };
+
     let md_content = convert_links(&md_content, &note_map);
     let html_content = markdown::to_html_with_options(
         &md_content,
@@ -91,11 +103,16 @@ fn as_html(path: &Path, note_map: &HashMap<String, PathBuf>, reg: &Handlebars) -
             },
             ..Options::default()
         },
-    )
-    .expect("Invalid Markdown: must use valid markdown");
+    ).expect("Invalid Markdown: must use valid markdown");
 
+    let template = frontmatter.get("template")
+        .and_then(|v| v.as_str())
+        .unwrap_or("default");
+    let title = frontmatter.get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or(title);
     let content = reg
-        .render("Default", &json!({"title": title, "content": html_content}))
+        .render(template, &json!({"title": title, "content": html_content}))
         .context("Could not apply template")?;
     Ok(content)
 }
@@ -118,8 +135,14 @@ fn convert_vault(vault: &Path, dest: &Path, reg: &Handlebars) -> Result<()> {
         create_dir_all(new_path.parent().unwrap()).context("could not create parent dir")?;
 
         if entry.file_name().to_string_lossy().ends_with(".md") {
-            let html_content = as_html(entry.path(), &note_map, reg)?;
-            File::create(new_path).and_then(|mut file| file.write_all(html_content.as_bytes()))?;
+            match note_to_html(entry.path(), &note_map, reg) {
+                Ok(html_content) => File::create(new_path)
+                    .and_then(|mut file| file.write_all(html_content.as_bytes()))?,
+                Err(e) => {
+                    eprintln!("Failed to convert file {:?}: \n\n{}", entry.file_name(), e);
+                    continue;
+                }
+            }
         } else {
             copy(entry.path(), dest.join(entry.path().strip_prefix(vault)?))?;
         }
@@ -140,16 +163,16 @@ struct Args {
     #[arg(short, long)]
     output: PathBuf,
 
-    /// Handlebars template to render with
+    /// Directory of handlebars templates to render with
     #[arg(short, long)]
-    template: PathBuf,
+    templates: PathBuf,
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
 
     let mut handlebars = Handlebars::new();
-    handlebars.register_template_file("Default", args.template)?;
+    handlebars.register_templates_directory(&args.templates, DirectorySourceOptions::default())?;
 
     convert_vault(&args.vault, &args.output, &handlebars)?;
 
