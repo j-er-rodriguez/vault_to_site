@@ -21,7 +21,7 @@ fn sanitize_name(filename: &OsStr) -> String {
         .replace(|c: char| !c.is_alphanumeric() && c != '_', "")
 }
 
-fn get_note_map(vault: &PathBuf) -> Result<HashMap<String, PathBuf>> {
+fn get_note_map(vault: &Path) -> Result<HashMap<String, PathBuf>> {
     let mut retval = HashMap::new();
     for entry in WalkDir::new(&vault).min_depth(1) {
         let entry = entry?;
@@ -100,7 +100,7 @@ fn as_html(path: &Path, note_map: &HashMap<String, PathBuf>, reg: &Handlebars) -
     Ok(content)
 }
 
-fn convert_vault(vault: &PathBuf, dest: &PathBuf, reg: &Handlebars) -> Result<()> {
+fn convert_vault(vault: &Path, dest: &Path, reg: &Handlebars) -> Result<()> {
     let note_map = get_note_map(vault)?;
 
     for entry in WalkDir::new(&vault).min_depth(1) {
