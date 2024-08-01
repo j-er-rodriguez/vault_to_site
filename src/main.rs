@@ -3,10 +3,12 @@ use std::path::PathBuf;
 use std::io::Write;
 use std::collections::HashMap;
 use regex::Regex;
+use serde_json::json;
 use clap::Parser;
 use anyhow::{Result, Context};
 use std::fs::{read_to_string, File, create_dir_all, copy};
 use markdown::{self, Options, CompileOptions};
+use handlebars::Handlebars;
 
 fn sanitize_name(filename: &str) -> String {
     filename.replace(" ", "_")
@@ -68,9 +70,24 @@ fn convert_links(md_content: &str, note_map: &HashMap<String, PathBuf>) -> Strin
     new_content.to_string()
 }
 
-fn convert_vault(vault: &PathBuf, dest: &PathBuf) -> Result<()> {
-    let note_map = get_note_map(vault)?;
+fn as_html(path: PathBuf, note_map: &HashMap<String, PathBuf>, reg: &Handlebars) -> Result<String> {
+    let title = path.file_stem().and_then(|s| s.to_str()).context("Could not get note name")?;
+    let md_content = read_to_string(&path).context("could not read note file")?;
+    let md_content = convert_links(&md_content, &note_map);
+    let html_content = markdown::to_html_with_options(&md_content, &Options {
+        compile: CompileOptions {
+            allow_dangerous_html: true, 
+            ..CompileOptions::default()
+        },
+        ..Options::default()
+    }).expect("Invalid Markdown: must use valid markdown");
 
+    let content = reg.render("Default", &json!({"title": title, "content": html_content}))
+                        .context("Could not apply template")?;
+    Ok(content)
+}
+
+fn convert_vault(vault: &PathBuf, dest: &PathBuf, note_map: &HashMap<String, PathBuf>, reg: &Handlebars) -> Result<()> {
     for entry in WalkDir::new(&vault).min_depth(1) {
         let entry = entry.context("could not read entry")?;
         if !entry.file_type().is_file() {
@@ -86,15 +103,7 @@ fn convert_vault(vault: &PathBuf, dest: &PathBuf) -> Result<()> {
         create_dir_all(parent).context("Could not create parent dir")?;
 
         if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
-            let md_content = read_to_string(&path).context("could not read note file")?;
-            let md_content = convert_links(&md_content, &note_map);
-            let html_content = markdown::to_html_with_options(&md_content, &Options {
-                compile: CompileOptions {
-                    allow_dangerous_html: true, 
-                    ..CompileOptions::default()
-                },
-                ..Options::default()
-            }).expect("Invalid Markdown: must use valid markdown");
+            let html_content = as_html(path, &note_map, reg)?;
             let mut write_file = File::create(new_path)
                 .context("could not create destination file")?;
             write_file.write_all(html_content.as_bytes())
@@ -118,6 +127,9 @@ struct Args {
     /// Destination directory for rendered site
     #[arg(short, long)]
     dest: String,
+
+    #[arg(short, long)]
+    template: String,
 }
 
 
@@ -126,7 +138,12 @@ fn main() -> Result<()> {
     let vault = PathBuf::from(args.vault);
     let dest = PathBuf::from(args.dest);
 
-    convert_vault(&vault, &dest)?;
+    let mut handlebars = Handlebars::new();
+    handlebars.register_template_file("Default", args.template)
+        .context("Could not read template")?;
+
+    let note_map = get_note_map(&vault)?;
+    convert_vault(&vault, &dest, &note_map, &handlebars)?;
 
     Ok(())
 }
