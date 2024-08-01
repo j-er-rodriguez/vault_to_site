@@ -75,18 +75,22 @@ fn convert_links(md_content: &str, note_map: &HashMap<String, PathBuf>) -> Strin
     new_content.to_string()
 }
 
-fn note_to_html(path: &Path, note_map: &HashMap<String, PathBuf>, reg: &Handlebars) -> Result<String> {
+fn note_to_html(
+    path: &Path,
+    note_map: &HashMap<String, PathBuf>,
+    reg: &Handlebars,
+) -> Result<String> {
     let title = path
         .file_stem()
         .and_then(|s| s.to_str())
-        .context("Could not get note name")?;
+        .context("could not get note name")?;
 
     // Get frontmatter and content
     let content = read_to_string(path).context("could not read note file")?;
     let re = Regex::new(r"(?s)^---\n(.*?)\n---\n(.*)").unwrap();
     let (frontmatter, md_content) = if let Some(caps) = re.captures(&content) {
-        let frontmatter: HashMap<String, Value> = serde_yaml::from_str(&caps[1])
-            .context("unable to parse frontmatter")?;
+        let frontmatter: HashMap<String, Value> =
+            serde_yaml::from_str(&caps[1]).context("unable to parse frontmatter")?;
         (frontmatter, caps[2].to_string())
     } else {
         (HashMap::new(), content)
@@ -102,12 +106,16 @@ fn note_to_html(path: &Path, note_map: &HashMap<String, PathBuf>, reg: &Handleba
             },
             ..Options::default()
         },
-    ).ok().context("invalid markdown")?;
+    )
+    .ok()
+    .context("invalid markdown")?;
 
-    let template = frontmatter.get("template")
+    let template = frontmatter
+        .get("template")
         .and_then(|v| v.as_str())
         .unwrap_or("default");
-    let title = frontmatter.get("title")
+    let title = frontmatter
+        .get("title")
         .and_then(|v| v.as_str())
         .unwrap_or(title);
     let content = reg
@@ -138,7 +146,7 @@ pub fn convert_vault(vault: &Path, dest: &Path, reg: &Handlebars) -> Result<()> 
                 Ok(html_content) => File::create(new_path)
                     .and_then(|mut file| file.write_all(html_content.as_bytes()))?,
                 Err(e) => {
-                    eprintln!("Failed to convert file {:?}: \n\n{}", entry.file_name(), e);
+                    eprintln!("Failed to convert file {:?}: \n{}", entry.file_name(), e);
                     continue;
                 }
             }
@@ -149,4 +157,3 @@ pub fn convert_vault(vault: &Path, dest: &Path, reg: &Handlebars) -> Result<()> 
 
     Ok(())
 }
-

@@ -1,8 +1,8 @@
+use anyhow::Result;
 use clap::Parser;
-use handlebars::{Handlebars, DirectorySourceOptions};
+use handlebars::{DirectorySourceOptions, Handlebars};
 use std::path::PathBuf;
 use vault_to_site::convert_vault;
-use anyhow::Result;
 
 /// A program to convert an Obsidian vault into a static html site.
 #[derive(Parser, Debug)]
