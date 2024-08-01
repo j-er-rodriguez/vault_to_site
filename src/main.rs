@@ -1,15 +1,17 @@
-use walkdir::WalkDir;
-use std::path::{PathBuf, Path};
-use std::io::Write;
-use std::collections::HashMap;
+use anyhow::{Context, Result};
+use clap::Parser;
+use handlebars::Handlebars;
+use markdown::{self, CompileOptions, Options};
 use regex::Regex;
 use serde_json::json;
-use clap::Parser;
-use anyhow::{Result, Context};
-use std::fs::{read_to_string, File, create_dir_all, copy};
-use markdown::{self, Options, CompileOptions};
-use handlebars::Handlebars;
-use std::ffi::OsStr;
+use std::{
+    collections::HashMap,
+    ffi::OsStr,
+    fs::{copy, create_dir_all, read_to_string, File},
+    io::Write,
+    path::{Path, PathBuf},
+};
+use walkdir::WalkDir;
 
 fn sanitize_name(filename: &OsStr) -> String {
     filename
@@ -23,7 +25,7 @@ fn get_note_map(vault: &PathBuf) -> Result<HashMap<String, PathBuf>> {
     let mut retval = HashMap::new();
     for entry in WalkDir::new(&vault).min_depth(1) {
         let entry = entry?;
-        if entry.file_type().is_file() && entry.file_name().to_string_lossy().ends_with(".md"){
+        if entry.file_type().is_file() && entry.file_name().to_string_lossy().ends_with(".md") {
             let new_path = PathBuf::from("/")
                 .join(entry.path().strip_prefix(vault)?)
                 .parent()
@@ -74,19 +76,27 @@ fn convert_links(md_content: &str, note_map: &HashMap<String, PathBuf>) -> Strin
 }
 
 fn as_html(path: &Path, note_map: &HashMap<String, PathBuf>, reg: &Handlebars) -> Result<String> {
-    let title = path.file_stem().and_then(|s| s.to_str()).context("Could not get note name")?;
+    let title = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .context("Could not get note name")?;
     let md_content = read_to_string(&path).context("could not read note file")?;
     let md_content = convert_links(&md_content, &note_map);
-    let html_content = markdown::to_html_with_options(&md_content, &Options {
-        compile: CompileOptions {
-            allow_dangerous_html: true, 
-            ..CompileOptions::default()
+    let html_content = markdown::to_html_with_options(
+        &md_content,
+        &Options {
+            compile: CompileOptions {
+                allow_dangerous_html: true,
+                ..CompileOptions::default()
+            },
+            ..Options::default()
         },
-        ..Options::default()
-    }).expect("Invalid Markdown: must use valid markdown");
+    )
+    .expect("Invalid Markdown: must use valid markdown");
 
-    let content = reg.render("Default", &json!({"title": title, "content": html_content}))
-                        .context("Could not apply template")?;
+    let content = reg
+        .render("Default", &json!({"title": title, "content": html_content}))
+        .context("Could not apply template")?;
     Ok(content)
 }
 
@@ -105,13 +115,11 @@ fn convert_vault(vault: &PathBuf, dest: &PathBuf, reg: &Handlebars) -> Result<()
             .expect("min_depth = 1")
             .join(sanitize_name(entry.file_name()))
             .with_extension("html");
-        create_dir_all(new_path.parent().unwrap())
-            .context("could not create parent dir")?;
+        create_dir_all(new_path.parent().unwrap()).context("could not create parent dir")?;
 
-        if entry.file_name().to_string_lossy().ends_with(".md"){
+        if entry.file_name().to_string_lossy().ends_with(".md") {
             let html_content = as_html(entry.path(), &note_map, reg)?;
-            File::create(new_path)
-                .and_then(|mut file| file.write_all(html_content.as_bytes()))?;
+            File::create(new_path).and_then(|mut file| file.write_all(html_content.as_bytes()))?;
         } else {
             copy(entry.path(), dest.join(entry.path().strip_prefix(vault)?))?;
         }
@@ -136,7 +144,6 @@ struct Args {
     #[arg(short, long)]
     template: PathBuf,
 }
-
 
 fn main() -> Result<()> {
     let args = Args::parse();
