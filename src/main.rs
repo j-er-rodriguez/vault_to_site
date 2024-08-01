@@ -1,5 +1,5 @@
 use walkdir::WalkDir;
-use std::path::PathBuf;
+use std::path::{PathBuf, Path};
 use std::io::Write;
 use std::collections::HashMap;
 use regex::Regex;
@@ -9,30 +9,33 @@ use anyhow::{Result, Context};
 use std::fs::{read_to_string, File, create_dir_all, copy};
 use markdown::{self, Options, CompileOptions};
 use handlebars::Handlebars;
+use std::ffi::OsStr;
 
-fn sanitize_name(filename: &str) -> String {
-    filename.replace(" ", "_")
+fn sanitize_name(filename: &OsStr) -> String {
+    filename
+        .to_string_lossy()
+        .trim_end_matches(".md")
+        .replace(" ", "_")
         .replace(|c: char| !c.is_alphanumeric() && c != '_', "")
 }
 
 fn get_note_map(vault: &PathBuf) -> Result<HashMap<String, PathBuf>> {
     let mut retval = HashMap::new();
     for entry in WalkDir::new(&vault).min_depth(1) {
-        let entry = entry.context("could not read entry")?;
-        if entry.file_type().is_file() {
-            let path = entry.into_path();
-            if let Some(note_name) = path.file_stem().and_then(|s| s.to_str()) {
-                if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
-                    let rel_path = path.strip_prefix(&vault)
-                        .context("note not in the expected directory")?;
-                    let parent = rel_path.parent().expect("min_depth = 1");
-                    let filename = sanitize_name(note_name);
-                    let new_path = parent.join(filename).with_extension("html");
-                    let root = PathBuf::from("/");
-                    let new_path = root.join(new_path);
-                    retval.insert(note_name.to_string(), new_path.into());
-                }
-            }
+        let entry = entry?;
+        if entry.file_type().is_file() && entry.file_name().to_string_lossy().ends_with(".md"){
+            let new_path = PathBuf::from("/")
+                .join(entry.path().strip_prefix(vault)?)
+                .parent()
+                .expect("min_depth = 1")
+                .join(sanitize_name(entry.file_name()))
+                .with_extension("html");
+            let note_name = entry
+                .file_name()
+                .to_string_lossy()
+                .trim_end_matches(".md")
+                .to_string();
+            retval.insert(note_name, new_path.into());
         }
     }
     Ok(retval)
@@ -70,7 +73,7 @@ fn convert_links(md_content: &str, note_map: &HashMap<String, PathBuf>) -> Strin
     new_content.to_string()
 }
 
-fn as_html(path: PathBuf, note_map: &HashMap<String, PathBuf>, reg: &Handlebars) -> Result<String> {
+fn as_html(path: &Path, note_map: &HashMap<String, PathBuf>, reg: &Handlebars) -> Result<String> {
     let title = path.file_stem().and_then(|s| s.to_str()).context("Could not get note name")?;
     let md_content = read_to_string(&path).context("could not read note file")?;
     let md_content = convert_links(&md_content, &note_map);
@@ -96,22 +99,21 @@ fn convert_vault(vault: &PathBuf, dest: &PathBuf, reg: &Handlebars) -> Result<()
             continue;
         }
 
-        let path = entry.into_path();
-        let write_path = dest.join(path.strip_prefix(vault).context("note not in vault")?);
-        let parent = write_path.parent().expect("min_depth = 1");
-        let note_name = path.file_stem().and_then(|s| s.to_str()).context("No filename")?;
-        let filename = sanitize_name(note_name);
-        let new_path = parent.join(filename).with_extension("html");
-        create_dir_all(parent).context("Could not create parent dir")?;
+        let new_path = dest
+            .join(entry.path().strip_prefix(vault)?)
+            .parent()
+            .expect("min_depth = 1")
+            .join(sanitize_name(entry.file_name()))
+            .with_extension("html");
+        create_dir_all(new_path.parent().unwrap())
+            .context("could not create parent dir")?;
 
-        if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
-            let html_content = as_html(path, &note_map, reg)?;
-            let mut write_file = File::create(new_path)
-                .context("could not create destination file")?;
-            write_file.write_all(html_content.as_bytes())
-                .context("could not write to destination file")?;
+        if entry.file_name().to_string_lossy().ends_with(".md"){
+            let html_content = as_html(entry.path(), &note_map, reg)?;
+            File::create(new_path)
+                .and_then(|mut file| file.write_all(html_content.as_bytes()))?;
         } else {
-            copy(path, write_path).context("Could not copy file")?;
+            copy(entry.path(), dest.join(entry.path().strip_prefix(vault)?))?;
         }
     }
 
