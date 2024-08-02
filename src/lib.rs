@@ -82,7 +82,10 @@ fn note_to_html(
     note_map: &HashMap<String, PathBuf>,
     reg: &Handlebars,
 ) -> Result<String> {
-    let title = path.file_stem().and_then(|s| s.to_str()).context("no name")?;
+    let title = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .context("no name")?;
 
     // Get frontmatter and content
     let content = read_to_string(path).context("could not read note file")?;
@@ -109,12 +112,18 @@ fn note_to_html(
             if reg.has_template(template) {
                 Some(template)
             } else {
-                eprintln!("Template '{}' not found for note '{}'. Applying default instead.", template, title);
+                eprintln!(
+                    "Template '{}' not found for note '{}'. Applying default instead.",
+                    template, title
+                );
                 None
             }
         })
         .unwrap_or(DEFAULT_TEMPLATE);
-    let title = frontmatter.get("title").and_then(|v| v.as_str()).unwrap_or(title);
+    let title = frontmatter
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or(title);
     let content = reg
         .render(template, &json!({"title": title, "content": html_content}))
         .map_err(|e| anyhow::anyhow!("could not apply template: {}", e))?;
