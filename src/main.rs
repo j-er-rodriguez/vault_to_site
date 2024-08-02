@@ -1,8 +1,7 @@
 use anyhow::Result;
 use clap::Parser;
-use handlebars::{DirectorySourceOptions, Handlebars};
 use std::path::PathBuf;
-use vault_to_site::convert_vault;
+use vault_to_site::{convert_vault, configure_templates};
 
 /// A program to convert an Obsidian vault into a static html site.
 #[derive(Parser, Debug)]
@@ -16,17 +15,15 @@ struct Args {
     #[arg(short, long)]
     output: PathBuf,
 
-    /// Directory of handlebars templates to render with
+    /// Single handlebars template or directory of templates
     #[arg(short, long)]
-    templates: PathBuf,
+    templates: Option<PathBuf>,
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
 
-    let mut handlebars = Handlebars::new();
-    handlebars.register_templates_directory(&args.templates, DirectorySourceOptions::default())?;
-
+    let handlebars = configure_templates(args.templates)?;
     convert_vault(&args.vault, &args.output, &handlebars)?;
 
     Ok(())

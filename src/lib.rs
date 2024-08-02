@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
-use handlebars::Handlebars;
-use markdown::{self, CompileOptions, Options};
+use handlebars::{DirectorySourceOptions, Handlebars};
+use markdown;
 use regex::Regex;
 use serde_json::json;
 use serde_yaml::Value;
@@ -12,6 +12,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use walkdir::WalkDir;
+
+const DEFAULT_TEMPLATE: &str = "default";
 
 fn sanitize_name(filename: &OsStr) -> String {
     filename
@@ -80,10 +82,7 @@ fn note_to_html(
     note_map: &HashMap<String, PathBuf>,
     reg: &Handlebars,
 ) -> Result<String> {
-    let title = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .context("could not get note name")?;
+    let title = path.file_stem().and_then(|s| s.to_str()).context("no name")?;
 
     // Get frontmatter and content
     let content = read_to_string(path).context("could not read note file")?;
@@ -97,31 +96,52 @@ fn note_to_html(
     };
 
     let md_content = convert_links(&md_content, &note_map);
-    let html_content = markdown::to_html_with_options(
-        &md_content,
-        &Options {
-            compile: CompileOptions {
-                allow_dangerous_html: true,
-                ..CompileOptions::default()
-            },
-            ..Options::default()
-        },
-    )
-    .ok()
-    .context("invalid markdown")?;
+    let mut options = markdown::Options::default();
+    options.compile.allow_dangerous_html = true;
+    let html_content = markdown::to_html_with_options(&md_content, &options)
+        .ok()
+        .context("invalid markdown")?;
 
     let template = frontmatter
         .get("template")
         .and_then(|v| v.as_str())
-        .unwrap_or("default");
-    let title = frontmatter
-        .get("title")
-        .and_then(|v| v.as_str())
-        .unwrap_or(title);
+        .and_then(|template| {
+            if reg.has_template(template) {
+                Some(template)
+            } else {
+                eprintln!("Template '{}' not found for note '{}'. Applying default instead.", template, title);
+                None
+            }
+        })
+        .unwrap_or(DEFAULT_TEMPLATE);
+    let title = frontmatter.get("title").and_then(|v| v.as_str()).unwrap_or(title);
     let content = reg
         .render(template, &json!({"title": title, "content": html_content}))
-        .context("could not apply template")?;
+        .map_err(|e| anyhow::anyhow!("could not apply template: {}", e))?;
     Ok(content)
+}
+
+pub fn configure_templates(template_path: Option<PathBuf>) -> Result<Handlebars<'static>> {
+    let basic_template = "
+        <!DOCTYPE html>
+        <html>
+            <head> <title>{{title}}</title> </head>
+            <body> {{{content}}} </body>
+        </html>
+    ";
+
+    let mut handlebars = Handlebars::new();
+    if let Some(path) = template_path {
+        if path.is_dir() {
+            handlebars.register_templates_directory(&path, DirectorySourceOptions::default())?;
+        } else if path.is_file() {
+            handlebars.register_template_file(DEFAULT_TEMPLATE, &path)?;
+        }
+    }
+    if !handlebars.has_template(DEFAULT_TEMPLATE) {
+        handlebars.register_template_string(DEFAULT_TEMPLATE, basic_template)?;
+    }
+    Ok(handlebars)
 }
 
 pub fn convert_vault(vault: &Path, dest: &Path, reg: &Handlebars) -> Result<()> {
@@ -146,7 +166,7 @@ pub fn convert_vault(vault: &Path, dest: &Path, reg: &Handlebars) -> Result<()> 
                 Ok(html_content) => File::create(new_path)
                     .and_then(|mut file| file.write_all(html_content.as_bytes()))?,
                 Err(e) => {
-                    eprintln!("Failed to convert file {:?}: \n{}", entry.file_name(), e);
+                    eprintln!("Failed to convert file {:?}: \n  {}", entry.file_name(), e);
                     continue;
                 }
             }
