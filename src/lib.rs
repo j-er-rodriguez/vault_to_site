@@ -52,17 +52,21 @@ fn convert_links(md_content: &str, note_map: &HashMap<String, PathBuf>) -> Strin
         format!("<img src=\"attachments/{}\">", &caps[1])
     });
 
-    // replace note links using [[note_name]] syntax with [note_name](note_name)
-    let link_re = Regex::new(r"\[\[([^\]]+)\]\]").unwrap();
+    // replace note links using [[note_name]] or [[note_name|display]] syntax with [display](note_name)
+    let link_re = Regex::new(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]").unwrap();
     let md_content = link_re.replace_all(&md_content, |caps: &regex::Captures| {
         let note_title = &caps[1];
+        let display = caps.get(2).map_or(note_title, |m| m.as_str());
         if let Some(dest) = note_map.get(note_title) {
-            format!("[{}]({})", note_title, dest.display())
+            format!("[{}]({})", display, dest.display())
         } else {
-            format!("[[{}]]", note_title)
+            // preserve original syntax if note not found
+            match caps.get(2) {
+                Some(d) => format!("[[{}|{}]]", note_title, d.as_str()),
+                None => format!("[[{}]]", note_title),
+            }
         }
     });
-
     // replace links using [label text](note_name) with path for note
     let link_re = Regex::new(r"\[([^\]]+)\]\(([^)]+)\)").unwrap();
     let new_content = link_re.replace_all(&md_content, |caps: &regex::Captures| {
