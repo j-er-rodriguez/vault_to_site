@@ -18,13 +18,18 @@ struct Args {
     /// Single handlebars template or directory of templates
     #[arg(short, long)]
     templates: Option<PathBuf>,
+
+    /// Default name to go before each page name
+    #[arg(short,long)]
+    title: Option<String>
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
 
     let handlebars = configure_templates(args.templates)?;
-    convert_vault(&args.vault, &args.output, &handlebars)?;
+    let title: &str = args.title.as_deref().unwrap_or("Site");
+    convert_vault(&args.vault, &args.output, title, &handlebars)?;
 
     Ok(())
 }

@@ -84,9 +84,10 @@ fn convert_links(md_content: &str, note_map: &HashMap<String, PathBuf>) -> Strin
 fn note_to_html(
     path: &Path,
     note_map: &HashMap<String, PathBuf>,
+    site_title: &str,
     reg: &Handlebars,
 ) -> Result<String> {
-    let title = path
+    let file_title = path
         .file_stem()
         .and_then(|s| s.to_str())
         .context("no name")?;
@@ -118,18 +119,22 @@ fn note_to_html(
             } else {
                 eprintln!(
                     "Template '{}' not found for note '{}'. Applying default instead.",
-                    template, title
+                    template, file_title
                 );
                 None
             }
         })
         .unwrap_or(DEFAULT_TEMPLATE);
-    let title = frontmatter
+    let default_page_title = format!("{site_title} | {file_title}");
+    let page_title = frontmatter
         .get("title")
         .and_then(|v| v.as_str())
-        .unwrap_or(title);
+        .unwrap_or(default_page_title.as_str());
     let content = reg
-        .render(template, &json!({"title": title, "content": html_content}))
+        .render(
+            template,
+            &json!({"title": page_title, "content": html_content}),
+        )
         .map_err(|e| anyhow::anyhow!("could not apply template: {}", e))?;
     Ok(content)
 }
@@ -157,7 +162,7 @@ pub fn configure_templates(template_path: Option<PathBuf>) -> Result<Handlebars<
     Ok(handlebars)
 }
 
-pub fn convert_vault(vault: &Path, dest: &Path, reg: &Handlebars) -> Result<()> {
+pub fn convert_vault(vault: &Path, dest: &Path, title: &str, reg: &Handlebars) -> Result<()> {
     let note_map = get_note_map(vault)?;
 
     for entry in WalkDir::new(&vault).min_depth(1) {
@@ -175,7 +180,7 @@ pub fn convert_vault(vault: &Path, dest: &Path, reg: &Handlebars) -> Result<()> 
         create_dir_all(new_path.parent().unwrap()).context("could not create parent dir")?;
 
         if entry.file_name().to_string_lossy().ends_with(".md") {
-            match note_to_html(entry.path(), &note_map, reg) {
+            match note_to_html(entry.path(), &note_map, title, reg) {
                 Ok(html_content) => File::create(new_path)
                     .and_then(|mut file| file.write_all(html_content.as_bytes()))?,
                 Err(e) => {
