@@ -25,5 +25,17 @@ template: article
 
 And that markdown file will render using `article.hbs` in your templates folder.
 
+When rendering, each template will have access to the `{{{title}}}` and `{{{content}}}` fields of the note. So the minimal template looks like this:
+
+```
+<!DOCTYPE html>
+<html>
+    <head> <title>{{title}}</title> </head>
+    <body> {{{content}}} </body>
+</html>
+```
+
+Other than that, you can freely create html surrounding the content of each note -- a header, navigation links, etc.
+
 ## Linking
 Files can link to each other as normal in obsidian using `[[note_name]]` syntax, or `[[note_name|Display Text]]`. Ordinary markdown links work as expected using `[Display Text](url)` syntax.
