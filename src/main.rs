@@ -20,8 +20,8 @@ struct Args {
     templates: Option<PathBuf>,
 
     /// Default name to go before each page name
-    #[arg(short,long)]
-    title: Option<String>
+    #[arg(long)]
+    title: Option<String>,
 }
 
 fn main() -> Result<()> {
