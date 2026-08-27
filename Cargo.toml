@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 anyhow = "1.0.86"
 clap = { version = "4.5.11", features = ["derive"] }
+colored = "3.1.1"
 handlebars = { version = "6.0.0", features = ["dir_source"] }
 markdown = "1.0.0-alpha.18"
 regex = "1.10.5"

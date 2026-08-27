@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use colored::Colorize;
 use handlebars::{DirectorySourceOptions, Handlebars};
 use markdown;
 use regex::Regex;
@@ -162,7 +163,13 @@ pub fn configure_templates(template_path: Option<PathBuf>) -> Result<Handlebars<
     Ok(handlebars)
 }
 
-pub fn convert_vault(vault: &Path, dest: &Path, title: &str, reg: &Handlebars) -> Result<()> {
+pub fn convert_vault(
+    vault: &Path,
+    dest: &Path,
+    title: &str,
+    reg: &Handlebars,
+    verbose: bool,
+) -> Result<()> {
     let note_map = get_note_map(vault)?;
 
     for entry in WalkDir::new(&vault).min_depth(1) {
@@ -181,16 +188,40 @@ pub fn convert_vault(vault: &Path, dest: &Path, title: &str, reg: &Handlebars) -
 
         if entry.file_name().to_string_lossy().ends_with(".md") {
             match note_to_html(entry.path(), &note_map, title, reg) {
-                Ok(html_content) => File::create(new_path)
-                    .and_then(|mut file| file.write_all(html_content.as_bytes()))?,
+                Ok(html_content) => {
+                    File::create(new_path)
+                        .and_then(|mut file| file.write_all(html_content.as_bytes()))?;
+                    if verbose {
+                        println!(
+                            "Converted {}",
+                            entry.file_name().to_string_lossy().green().bold()
+                        );
+                    }
+                }
                 Err(e) => {
-                    eprintln!("Failed to convert file {:?}: \n  {}", entry.file_name(), e);
+                    eprintln!(
+                        "Failed to convert file {}: \n  {}",
+                        entry.file_name().to_string_lossy().red().bold(),
+                        e
+                    );
                     continue;
                 }
             }
         } else {
             copy(entry.path(), dest.join(entry.path().strip_prefix(vault)?))?;
+            if verbose {
+                println!(
+                    "Copied {}",
+                    entry.file_name().to_string_lossy().green().bold()
+                );
+            }
         }
+    }
+    if verbose {
+        println!(
+            "Site completed at {}",
+            dest.to_string_lossy().green().bold()
+        );
     }
 
     Ok(())

@@ -22,6 +22,9 @@ struct Args {
     /// Default name to go before each page name
     #[arg(long)]
     title: Option<String>,
+
+    #[arg(long)]
+    verbose: bool,
 }
 
 fn main() -> Result<()> {
@@ -29,7 +32,7 @@ fn main() -> Result<()> {
 
     let handlebars = configure_templates(args.templates)?;
     let title: &str = args.title.as_deref().unwrap_or("Site");
-    convert_vault(&args.vault, &args.output, title, &handlebars)?;
+    convert_vault(&args.vault, &args.output, title, &handlebars, args.verbose)?;
 
     Ok(())
 }
